@@ -17,6 +17,14 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", _JUNK.sub("", text)).strip(" -–—\n")
 
 
+def _speakable(s: str) -> str | None:
+    """Scarta i pezzi senza parole (es. "...") e mette la maiuscola."""
+    if not re.search(r"\w", s):
+        return None
+    i = next(k for k, ch in enumerate(s) if ch.isalnum())
+    return s[:i] + s[i].upper() + s[i + 1 :]
+
+
 async def sentences(tokens: AsyncIterator[str]) -> AsyncIterator[str]:
     """Raggruppa lo stream di token in frasi da mandare subito alla voce."""
     buf = ""
@@ -30,12 +38,12 @@ async def sentences(tokens: AsyncIterator[str]) -> AsyncIterator[str]:
             end = lead + m.end()
             if end >= len(buf):  # la frase potrebbe continuare ("...")
                 break
-            s = clean(m.group(1))
+            s = _speakable(clean(m.group(1)))
             buf = buf[end:]
-            if len(s) > 1:
+            if s:
                 yield s
-    s = clean(buf)
-    if len(s) > 1:
+    s = _speakable(clean(buf))
+    if s:
         yield s
 
 
@@ -74,6 +82,72 @@ class OllamaLLM:
         return r.json()["message"]["content"]
 
 
+class OpenAICompatLLM:
+    """Qualsiasi server compatibile OpenAI: llama.cpp (llama-server), LM Studio, vLLM, LocalAI."""
+
+    def __init__(self, cfg: dict) -> None:
+        c = cfg["llm"]
+        self.url = c["url"].rstrip("/") + "/v1/chat/completions"
+        self.model = c["model"]
+        self.temperature, self.max_tokens = c["temperature"], c["max_tokens"]
+        self.no_think = bool(c.get("no_think"))  # Qwen3: disattiva il ragionamento ad alta voce
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(300, connect=5))
+
+    def _prep(self, messages: list[dict]) -> list[dict]:
+        if self.no_think and messages and messages[0]["role"] == "system":
+            messages = [{**messages[0], "content": messages[0]["content"] + "\n/no_think"}, *messages[1:]]
+        return messages
+
+    async def stream(self, messages: list[dict]) -> AsyncIterator[str]:
+        body = {
+            "model": self.model,
+            "messages": self._prep(messages),
+            "stream": True,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        thinking = None  # None: non si sa ancora; True: dentro <think>; False: testo vero
+        pending = ""
+        async with self.client.stream("POST", self.url, json=body) as r:
+            r.raise_for_status()
+            async for line in r.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                piece = (json.loads(data)["choices"][0].get("delta") or {}).get("content") or ""
+                if not piece:
+                    continue
+                if thinking is False:
+                    yield piece
+                    continue
+                pending += piece
+                if thinking is None:
+                    if len(pending.lstrip()) < 7 and "<think>".startswith(pending.lstrip()):
+                        continue
+                    thinking = pending.lstrip().startswith("<think>")
+                if thinking:
+                    if "</think>" in pending:
+                        thinking, piece = False, pending.split("</think>", 1)[1]
+                        if piece.strip():
+                            yield piece
+                    continue
+                thinking = False
+                yield pending
+
+    async def complete(self, prompt: str, max_tokens: int = 600) -> str:
+        body = {
+            "model": self.model,
+            "messages": self._prep([{"role": "system", "content": "Sei un redattore preciso."}, {"role": "user", "content": prompt}]),
+            "temperature": 0.3,
+            "max_tokens": max_tokens,
+        }
+        r = await self.client.post(self.url, json=body)
+        r.raise_for_status()
+        return re.sub(r"<think>.*?</think>", "", r.json()["choices"][0]["message"]["content"], flags=re.S)
+
+
 class MockLLM:
     LINES = [
         "Mi chiedete di Napoli come si chiede il prezzo di una cartolina... Io non sono in vendita.",
@@ -94,4 +168,9 @@ class MockLLM:
 
 
 def make_llm(cfg: dict):
-    return MockLLM() if cfg["llm"]["engine"] == "mock" else OllamaLLM(cfg)
+    engine = cfg["llm"]["engine"]
+    if engine == "mock":
+        return MockLLM()
+    if engine == "openai":
+        return OpenAICompatLLM(cfg)
+    return OllamaLLM(cfg)

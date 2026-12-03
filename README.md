@@ -46,6 +46,14 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 Motori finti (frasi preimpostate, voce sintetica a mormorio): servono per vedere il blob, i tempi, le interruzioni.
 
+## Prova con modelli veri su CPU (senza GPU)
+```bash
+./scripts/demo_cpu.sh     # llama.cpp + Qwen3 4B, Whisper small, voce Piper; poi apri http://127.0.0.1:8765
+```
+Gira su qualunque PC recente: risposte lente (qualche secondo) e voce piatta, ma è il sistema vero.
+Il motore `llm.engine: openai` funziona con qualunque server compatibile OpenAI (llama.cpp, LM Studio, vLLM).
+Per registrare una sessione (voce + eventi, utile per documentare l'opera): `PULCINELLA_RECORD=registrazioni .venv/bin/python -m server.main ...`.
+
 ## Scegliere voce e cervello
 Tutto si regola in `config.yaml` (copia di `config.example.yaml`).
 - **Voce**: prova `chatterbox` e `qwen3` sullo stesso testo e scegli a orecchio. In Chatterbox `exaggeration` alto = più teatrale, `cfg_weight` basso = più lento. Qwen3-TTS senza voci registrate usa la `design_prompt` (voce descritta a parole).

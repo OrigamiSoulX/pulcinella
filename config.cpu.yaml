@@ -1,0 +1,16 @@
+# Prova con modelli veri SENZA GPU (qualità ridotta, latenza di qualche secondo).
+# Usata da scripts/demo_cpu.sh:  .venv/bin/python -m server.main --config config.cpu.yaml
+stt:
+  model: small
+  device: cpu
+  compute_type: int8
+llm:
+  engine: openai
+  url: http://127.0.0.1:8080
+  model: locale
+  no_think: true
+  max_tokens: 160
+tts:
+  engine: piper
+news:
+  hour: 6

@@ -5,7 +5,9 @@ Stati: idle (pensa per conto suo) -> listening (qualcuno parla) -> thinking -> s
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import random
 import struct
 import time
@@ -65,6 +67,36 @@ class Engines:
                 log.warning("clip %s ignorata: %s", p.name, e)
 
 
+class Recorder:
+    """Con PULCINELLA_RECORD=<cartella> salva eventi e voce di ogni sessione (per video di documentazione)."""
+
+    def __init__(self, root: Path) -> None:
+        self.dir = root / time.strftime("%Y%m%d-%H%M%S")
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.t0 = time.time()
+        self.n = 0
+        self.event({"type": "session_start", "wall": self.t0})
+
+    @classmethod
+    def from_env(cls) -> "Recorder | None":
+        d = os.environ.get("PULCINELLA_RECORD")
+        return cls(Path(d)) if d else None
+
+    def event(self, msg: dict) -> None:
+        with open(self.dir / "events.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": round(time.time() - self.t0, 3), **msg}, ensure_ascii=False) + "\n")
+
+    def audio(self, sr: int, gen: int, pcm: bytes) -> None:
+        self.n += 1
+        name = f"{self.n:04d}.wav"
+        with wave.open(str(self.dir / name), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(pcm)
+        self.event({"type": "audio", "file": name, "gen": gen, "sr": sr, "dur": round(len(pcm) / 2 / sr, 3)})
+
+
 SendJson = Callable[[dict], Awaitable[None]]
 SendBytes = Callable[[bytes], Awaitable[None]]
 
@@ -88,6 +120,7 @@ class Session:
         self.utt: list[np.ndarray] = []
         self.voiced_ms = 0
         self.silence_ms = 0
+        self.rec = Recorder.from_env()
 
     # ---- ciclo di vita -------------------------------------------------
     async def start(self) -> None:
@@ -99,11 +132,16 @@ class Session:
             if t:
                 t.cancel()
 
+    async def _emit(self, msg: dict) -> None:
+        if self.rec:
+            self.rec.event(msg)
+        await self.send_json(msg)
+
     async def set_state(self, s: str) -> None:
         if s != self.state:
             log.debug("stato %s -> %s", self.state, s)
         self.state = s
-        await self.send_json({"type": "state", "state": s})
+        await self._emit({"type": "state", "state": s})
 
     def arm_idle(self, seconds: float | None = None) -> None:
         f = self.cfg["flow"]
@@ -179,7 +217,7 @@ class Session:
             self.arm_idle()
             return
         log.info("utente: %s", text)
-        await self.send_json({"type": "caption", "who": "user", "text": text})
+        await self._emit({"type": "caption", "who": "user", "text": text})
         self.history.append({"role": "user", "content": text})
         self.respond("reply")
 
@@ -192,7 +230,7 @@ class Session:
             self.task.cancel()
         if self.done_task:
             self.done_task.cancel()
-        await self.send_json({"type": "stop", "gen": self.gen})
+        await self._emit({"type": "stop", "gen": self.gen})
 
     async def on_message(self, msg: dict) -> None:
         kind = msg.get("type")
@@ -223,6 +261,8 @@ class Session:
 
     async def _send_audio(self, gen: int, sr: int, audio: np.ndarray) -> float:
         pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        if self.rec:
+            self.rec.audio(sr, gen, pcm)
         await self.send_bytes(struct.pack("<II", sr, gen) + pcm)
         return len(audio) / sr
 
@@ -247,7 +287,10 @@ class Session:
                     messages.append({"role": "user", "content": monologue_instruction()})
                 elif kind == "presence":
                     messages.append({"role": "user", "content": f"[{PRESENCE_PROMPT}]"})
+                limit = self.cfg["llm"].get("max_sentences", 4)
                 async for s in sentences(self.eng.llm.stream(messages)):
+                    if len(spoken) >= limit:  # i modelli piccoli non sempre rispettano "massimo tre frasi"
+                        break
                     audio = await loop.run_in_executor(self.eng.tts_pool, self.eng.tts.synth, s, style, voice)
                     if gen != self.gen:
                         return
@@ -255,7 +298,7 @@ class Session:
                         log.info("prima voce dopo %.2f s", time.monotonic() - started)
                         await self.set_state("speaking")
                     spoken.append(s)
-                    await self.send_json({"type": "caption", "who": "ai", "text": s, "voice": voice.name if voice else None})
+                    await self._emit({"type": "caption", "who": "ai", "text": s, "voice": voice.name if voice else None})
                     seconds += await self._send_audio(gen, self.eng.tts.sample_rate, audio)
         except asyncio.CancelledError:
             raise

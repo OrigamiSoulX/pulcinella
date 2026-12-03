@@ -10,6 +10,8 @@ stt:
   device: auto                  # auto | cuda | cpu
   compute_type: auto            # auto | float16 | int8
   language: it
+  # parole che Whisper deve aspettarsi (aiuta con nomi di luoghi e dialetto)
+  prompt: "Conversazione con Pulcinella su Napoli, i Quartieri Spagnoli, Montesanto, Ponticelli, Scampia, il Vesuvio, la Campania."
 
 vad:
   engine: silero                # silero | energy
@@ -20,11 +22,13 @@ vad:
   end_silence_ms: 700           # silenzio che chiude la frase dell'utente
 
 llm:
-  engine: ollama                # ollama | mock
+  engine: ollama                # ollama | openai (llama.cpp, LM Studio, vLLM: url senza /v1) | mock
   url: http://127.0.0.1:11434
+  no_think: false               # true per Qwen3 su server openai: niente ragionamento ad alta voce
   model: qwen3:8b               # prova anche gemma3:12b / i modelli Gemma 4 / mistral-small
   temperature: 0.9
   max_tokens: 220
+  max_sentences: 4              # taglio rigido: oltre questo numero di frasi si ferma
   history_turns: 10
 
 tts:

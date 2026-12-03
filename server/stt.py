@@ -23,18 +23,33 @@ class EnergyVAD:
 
 
 class SileroVAD:
-    def __init__(self) -> None:
-        import torch
-        from silero_vad import load_silero_vad
+    """Silero VAD v6 in ONNX (il file è incluso in faster-whisper): niente PyTorch, gira anche su Raspberry."""
 
-        self._torch = torch
-        self.model = load_silero_vad(onnx=True)
+    CONTEXT = 64
+
+    def __init__(self) -> None:
+        import onnxruntime as ort
+        from pathlib import Path
+
+        import faster_whisper
+
+        path = Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx"
+        opts = ort.SessionOptions()
+        opts.inter_op_num_threads = opts.intra_op_num_threads = 1
+        opts.log_severity_level = 4
+        self.session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"], sess_options=opts)
+        self.reset()
 
     def __call__(self, frame: np.ndarray) -> float:
-        return float(self.model(self._torch.from_numpy(frame), SR).item())
+        x = np.concatenate([self.context, frame.astype(np.float32)])[None, :]
+        prob, self.h, self.c = self.session.run(None, {"input": x, "h": self.h, "c": self.c})
+        self.context = frame[-self.CONTEXT :].astype(np.float32)
+        return float(np.asarray(prob).reshape(-1)[0])
 
     def reset(self) -> None:
-        self.model.reset_states()
+        self.h = np.zeros((1, 1, 128), np.float32)
+        self.c = np.zeros((1, 1, 128), np.float32)
+        self.context = np.zeros(self.CONTEXT, np.float32)
 
 
 def make_vad(cfg: dict):
@@ -80,10 +95,16 @@ class WhisperSTT:
         log.info("faster-whisper %s su %s (%s)", s["model"], device, compute)
         self.model = WhisperModel(s["model"], device=device, compute_type=compute)
         self.language = s["language"]
+        self.prompt = s.get("prompt") or None
 
     def transcribe(self, audio: np.ndarray) -> str:
         segments, _ = self.model.transcribe(
-            audio, language=self.language, beam_size=1, vad_filter=False, condition_on_previous_text=False
+            audio,
+            language=self.language,
+            beam_size=1,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt=self.prompt,
         )
         return " ".join(s.text.strip() for s in segments).strip()
 

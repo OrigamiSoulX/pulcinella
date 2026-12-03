@@ -1,0 +1,66 @@
+# Copia in config.yaml e modifica. Tutto gira in locale.
+
+server:
+  host: 127.0.0.1
+  port: 8765
+
+stt:
+  engine: faster-whisper        # faster-whisper | mock
+  model: large-v3-turbo
+  device: auto                  # auto | cuda | cpu
+  compute_type: auto            # auto | float16 | int8
+  language: it
+
+vad:
+  engine: silero                # silero | energy
+  threshold: 0.5                # probabilità di voce (silero) o RMS (energy, es. 0.02)
+  threshold_while_speaking: 0.8 # più alta mentre Pulcinella parla: evita che senta se stesso
+  min_speech_ms: 200            # durata minima per considerarla voce / interrompere
+  min_speech_ms_while_speaking: 300
+  end_silence_ms: 700           # silenzio che chiude la frase dell'utente
+
+llm:
+  engine: ollama                # ollama | mock
+  url: http://127.0.0.1:11434
+  model: qwen3:8b               # prova anche gemma3:12b / i modelli Gemma 4 / mistral-small
+  temperature: 0.9
+  max_tokens: 220
+  history_turns: 10
+
+tts:
+  engine: chatterbox            # qwen3 | chatterbox | piper | mock
+  device: auto
+  chatterbox:
+    exaggeration: 0.7           # più alto = più espressivo
+    cfg_weight: 0.35            # più basso = ritmo più lento e teatrale
+  qwen3:
+    model: Qwen/Qwen3-TTS-12Hz-1.7B-Base   # Base = clonazione dalle voci in voices/
+    design_model: Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign
+    # usata solo se non ci sono voci registrate:
+    design_prompt: "Voce adulta, androgina, bassa e un po' roca, accento napoletano, tono stanco e ironico, pause lunghe."
+  piper:
+    model: models/piper/it_IT-paola-medium.onnx
+
+voices:
+  dir: voices
+  mode: rotate                  # rotate (voce collettiva: cambia a ogni intervento) | fixed
+  fixed: null                   # nome cartella se mode=fixed
+
+flow:
+  first_idle_s: 4               # primo monologo dopo l'avvio
+  idle_min_s: 7                 # silenzio prima che riprenda a parlare da sola
+  idle_max_s: 13
+  hum_probability: 0.15         # probabilità di canticchiare (clips/hum/*.wav)
+
+news:
+  hour: 6                       # aggiornamento quotidiano
+  file: data/news.json
+  feeds:
+    - https://www.ansa.it/campania/notizie/campania_rss.xml
+    - https://www.napolitoday.it/rss/
+    - https://www.cronachedellacampania.it/feed/
+    - https://www.ilmattino.it/rss/napoli.xml
+
+sensors:
+  serial: null                  # es. /dev/ttyACM0 per l'Arduino con sensore di presenza
+  baud: 9600

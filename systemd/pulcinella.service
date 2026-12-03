@@ -1,0 +1,14 @@
+# Servizio utente: cp systemd/* ~/.config/systemd/user/ && systemctl --user enable --now pulcinella kiosk pulcinella-restart.timer
+# e una volta: sudo loginctl enable-linger $USER
+[Unit]
+Description=Pulcinella 2.0 (server)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/pulcinella
+ExecStart=%h/pulcinella/.venv/bin/python -m server.main
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Riavvio notturno di Pulcinella
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user restart pulcinella.service kiosk.service

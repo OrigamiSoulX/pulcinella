@@ -1,0 +1,12 @@
+[Unit]
+Description=Pulcinella 2.0 (schermo)
+After=pulcinella.service graphical-session.target
+Wants=pulcinella.service
+
+[Service]
+ExecStart=%h/pulcinella/scripts/kiosk.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

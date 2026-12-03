@@ -1,0 +1,9 @@
+[Unit]
+Description=Riavvio notturno di Pulcinella (memoria pulita ogni giorno)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

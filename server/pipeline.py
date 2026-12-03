@@ -1,0 +1,285 @@
+"""Il flusso di coscienza: ascolta, interrompe, risponde, poi riprende a parlare da sola.
+
+Stati: idle (pensa per conto suo) -> listening (qualcuno parla) -> thinking -> speaking -> idle ...
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import struct
+import time
+import wave
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Awaitable, Callable
+
+import numpy as np
+
+from .config import resolve
+from .llm import clean, sentences
+from .news import News
+from .persona import PRESENCE_PROMPT, monologue_instruction, system_prompt
+from .stt import FRAME, SR, make_vad
+from .voices import VoiceBank
+
+log = logging.getLogger("pulcinella.flow")
+
+FRAME_MS = FRAME * 1000 // SR
+PREROLL_FRAMES = 10
+MAX_UTTERANCE_S = 20
+SYLLABLE_GAP_MS = 160
+# frasi che Whisper "allucina" sul silenzio in italiano
+HALLUCINATIONS = ("sottotitoli", "amara.org", "qtss", "grazie per la visione", "iscriviti", "grazie a tutti")
+
+
+def load_wav(path: Path) -> tuple[int, np.ndarray]:
+    with wave.open(str(path)) as w:
+        sr, ch, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(w.getnframes())
+    if width != 2:
+        raise ValueError(f"{path.name}: serve un WAV PCM 16 bit")
+    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
+    return sr, a.reshape(-1, ch).mean(axis=1)
+
+
+@dataclass
+class Engines:
+    cfg: dict
+    stt: object
+    llm: object
+    tts: object
+    voices: VoiceBank
+    news: News
+    hums: list[tuple[int, np.ndarray]] = field(default_factory=list)
+    stt_pool: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(1, "stt"))
+    tts_pool: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(1, "tts"))
+
+    def load_hums(self) -> None:
+        for p in sorted(resolve("clips/hum").glob("*.wav")):
+            try:
+                self.hums.append(load_wav(p))
+            except Exception as e:
+                log.warning("clip %s ignorata: %s", p.name, e)
+
+
+SendJson = Callable[[dict], Awaitable[None]]
+SendBytes = Callable[[bytes], Awaitable[None]]
+
+
+class Session:
+    def __init__(self, eng: Engines, send_json: SendJson, send_bytes: SendBytes) -> None:
+        self.eng, self.cfg = eng, eng.cfg
+        self.send_json, self.send_bytes = send_json, send_bytes
+        self.vad = make_vad(self.cfg)
+        self.state = "idle"
+        self.history: list[dict] = []
+        self.gen = 0  # id della risposta corrente: l'audio vecchio viene scartato dal browser
+        self.task: asyncio.Task | None = None
+        self.idle_task: asyncio.Task | None = None
+        self.done_task: asyncio.Task | None = None
+        self.generating = False
+        # ascolto
+        self.residual = np.zeros(0, np.float32)
+        self.preroll: deque[np.ndarray] = deque(maxlen=PREROLL_FRAMES)
+        self.in_utt = False
+        self.utt: list[np.ndarray] = []
+        self.voiced_ms = 0
+        self.silence_ms = 0
+
+    # ---- ciclo di vita -------------------------------------------------
+    async def start(self) -> None:
+        await self.set_state("idle")
+        self.arm_idle(self.cfg["flow"]["first_idle_s"])
+
+    def close(self) -> None:
+        for t in (self.task, self.idle_task, self.done_task):
+            if t:
+                t.cancel()
+
+    async def set_state(self, s: str) -> None:
+        if s != self.state:
+            log.debug("stato %s -> %s", self.state, s)
+        self.state = s
+        await self.send_json({"type": "state", "state": s})
+
+    def arm_idle(self, seconds: float | None = None) -> None:
+        f = self.cfg["flow"]
+        delay = seconds if seconds is not None else random.uniform(f["idle_min_s"], f["idle_max_s"])
+        if self.idle_task:
+            self.idle_task.cancel()
+
+        async def wait():
+            await asyncio.sleep(delay)
+            if self.state == "idle" and not self.in_utt:
+                self.respond("monologue")
+
+        self.idle_task = asyncio.create_task(wait())
+
+    # ---- ascolto ---------------------------------------------------------
+    async def on_audio(self, pcm16: bytes) -> None:
+        x = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768
+        buf = np.concatenate([self.residual, x])
+        n = len(buf) // FRAME
+        self.residual = buf[n * FRAME :]
+        for i in range(n):
+            await self._frame(buf[i * FRAME : (i + 1) * FRAME])
+
+    async def _frame(self, frame: np.ndarray) -> None:
+        v = self.cfg["vad"]
+        busy = self.state in ("thinking", "speaking")
+        thr = v["threshold_while_speaking"] if busy else v["threshold"]
+        min_ms = v["min_speech_ms_while_speaking"] if busy else v["min_speech_ms"]
+        voiced = self.vad(frame) >= thr
+
+        if voiced:
+            self.voiced_ms += FRAME_MS
+            self.silence_ms = 0
+        else:
+            self.silence_ms += FRAME_MS
+            # le pause brevi tra sillabe non azzerano il conteggio
+            if not self.in_utt and self.silence_ms > SYLLABLE_GAP_MS:
+                self.voiced_ms = 0
+
+        if not self.in_utt:
+            self.preroll.append(frame)
+            if self.voiced_ms >= min_ms:
+                self.in_utt = True
+                self.utt = list(self.preroll)
+                if self.idle_task:
+                    self.idle_task.cancel()
+                if busy:
+                    await self.barge_in()
+                await self.set_state("listening")
+            return
+
+        self.utt.append(frame)
+        too_long = len(self.utt) * FRAME_MS > MAX_UTTERANCE_S * 1000
+        if self.silence_ms >= v["end_silence_ms"] or too_long:
+            audio = np.concatenate(self.utt)
+            self.in_utt, self.utt, self.voiced_ms, self.silence_ms = False, [], 0, 0
+            self.preroll.clear()
+            self.vad.reset()
+            asyncio.create_task(self._handle_utterance(audio))
+
+    async def _handle_utterance(self, audio: np.ndarray) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            text = await loop.run_in_executor(self.eng.stt_pool, self.eng.stt.transcribe, audio)
+        except Exception as e:
+            log.exception("trascrizione fallita: %s", e)
+            text = ""
+        text = clean(text)
+        if self.in_utt:  # ha ripreso a parlare nel frattempo: aspettiamo la frase intera
+            return
+        if len(text) < 2 or any(h in text.lower() for h in HALLUCINATIONS):
+            await self.set_state("idle")
+            self.arm_idle()
+            return
+        log.info("utente: %s", text)
+        await self.send_json({"type": "caption", "who": "user", "text": text})
+        self.history.append({"role": "user", "content": text})
+        self.respond("reply")
+
+    # ---- interruzione ---------------------------------------------------
+    async def barge_in(self) -> None:
+        log.info("interrotta")
+        self.gen += 1
+        self.generating = False
+        if self.task:
+            self.task.cancel()
+        if self.done_task:
+            self.done_task.cancel()
+        await self.send_json({"type": "stop", "gen": self.gen})
+
+    async def on_message(self, msg: dict) -> None:
+        kind = msg.get("type")
+        if kind == "played" and msg.get("gen") == self.gen and not self.generating:
+            await self._finished()
+        elif kind == "presence":
+            await self.on_presence()
+
+    async def on_presence(self) -> None:
+        if self.state == "idle" and not self.in_utt:
+            self.respond("presence")
+
+    async def _finished(self) -> None:
+        if self.done_task and self.done_task is not asyncio.current_task():
+            self.done_task.cancel()
+        if self.state in ("speaking", "thinking"):
+            await self.set_state("idle")
+            self.arm_idle()
+
+    # ---- parola ---------------------------------------------------------
+    def respond(self, kind: str) -> None:
+        if self.task and not self.task.done():
+            self.task.cancel()
+        if self.idle_task:
+            self.idle_task.cancel()
+        self.gen += 1
+        self.task = asyncio.create_task(self._respond(self.gen, kind))
+
+    async def _send_audio(self, gen: int, sr: int, audio: np.ndarray) -> float:
+        pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        await self.send_bytes(struct.pack("<II", sr, gen) + pcm)
+        return len(audio) / sr
+
+    async def _respond(self, gen: int, kind: str) -> None:
+        loop = asyncio.get_running_loop()
+        self.generating = True
+        await self.set_state("thinking")
+        spoken: list[str] = []
+        seconds = 0.0
+        started = time.monotonic()
+        try:
+            if kind == "monologue" and self.eng.hums and random.random() < self.cfg["flow"]["hum_probability"]:
+                sr, clip = random.choice(self.eng.hums)
+                await self.set_state("speaking")
+                seconds = await self._send_audio(gen, sr, clip)
+            else:
+                voice = self.eng.voices.next()
+                style = "tagliente" if kind == "reply" else random.choice(["calmo", "sussurrato"])
+                n = self.cfg["llm"]["history_turns"] * 2
+                messages = [{"role": "system", "content": system_prompt(self.eng.news.context())}, *self.history[-n:]]
+                if kind == "monologue":
+                    messages.append({"role": "user", "content": monologue_instruction()})
+                elif kind == "presence":
+                    messages.append({"role": "user", "content": f"[{PRESENCE_PROMPT}]"})
+                async for s in sentences(self.eng.llm.stream(messages)):
+                    audio = await loop.run_in_executor(self.eng.tts_pool, self.eng.tts.synth, s, style, voice)
+                    if gen != self.gen:
+                        return
+                    if not spoken:
+                        log.info("prima voce dopo %.2f s", time.monotonic() - started)
+                        await self.set_state("speaking")
+                    spoken.append(s)
+                    await self.send_json({"type": "caption", "who": "ai", "text": s, "voice": voice.name if voice else None})
+                    seconds += await self._send_audio(gen, self.eng.tts.sample_rate, audio)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.exception("risposta fallita: %s", e)
+        finally:
+            if spoken:
+                self.history.append({"role": "assistant", "content": " ".join(spoken)})
+            if gen == self.gen:
+                self.generating = False
+
+        if gen != self.gen:
+            return
+        if seconds == 0:
+            await self.set_state("idle")
+            self.arm_idle()
+            return
+
+        # il browser segnala "played" a fine riproduzione; per sicurezza un timer di riserva
+        remaining = seconds - (time.monotonic() - started) + 2.0
+
+        async def fallback():
+            await asyncio.sleep(max(1.0, remaining))
+            if gen == self.gen:
+                await self._finished()
+
+        self.done_task = asyncio.create_task(fallback())

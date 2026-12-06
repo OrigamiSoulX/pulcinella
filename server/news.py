@@ -50,6 +50,7 @@ class News:
         self.cfg = cfg["news"]
         self.llm = llm
         self.path = resolve(self.cfg["file"])
+        self.on_refresh: list = []  # callback async chiamate dopo ogni aggiornamento
 
     def load(self) -> dict:
         try:
@@ -93,6 +94,8 @@ class News:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         log.info("cronaca aggiornata: %d titoli", len(items))
+        for cb in self.on_refresh:
+            await cb()
         return data
 
     async def scheduler(self) -> None:

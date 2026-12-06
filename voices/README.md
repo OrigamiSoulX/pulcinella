@@ -6,6 +6,14 @@ Pulcinella è una **voce collettiva**: con `voices.mode: rotate` cambia voce a o
 Entra solo chi ha firmato. Una cartella senza `consent.json` con `"signed": true` viene ignorata dal programma.
 Non mettere qui registrazioni di film, spettacoli o interviste di altri (Totò, Eduardo, Sophia Loren…): servirebbe il consenso della persona o, se scomparsa, dei suoi eredi, più i diritti sulla registrazione. Diffondere una voce clonata senza consenso in Italia è reato (art. 612-quater c.p.).
 
+## Voci sintetiche (nessuna persona reale)
+`scripts/design_voice.py` crea voci da una descrizione con Qwen3-TTS VoiceDesign e le salva qui con `consent.json` marcato `"synthetic": true`.
+La descrizione predefinita (voce androgina, bassa e roca) prende dal teatro napoletano solo tratti di recitazione: le pause lunghe e il "colore" delle parole, gli scatti e le discese improvvise di registro. Non imita la voce di nessuna persona.
+```bash
+python scripts/design_voice.py --name pulcinella-androgina --n 3     # 3 candidati: ascoltali e scegline uno
+```
+Poi in `config.yaml`: `voices: { mode: fixed, fixed: pulcinella-androgina-3 }`. Pulcinella parlerà sempre con quel timbro (clonazione).
+
 ## Struttura
 ```
 voices/

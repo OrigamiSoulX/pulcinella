@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -14,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import ROOT, load_config
 from .llm import make_llm
 from .news import News
+from .persona import system_prompt
 from .pipeline import Engines, Session
 from .sensors import watch_serial
 from .stt import make_stt
@@ -38,7 +40,19 @@ def create_app(cfg: dict) -> FastAPI:
             if state["session"]:
                 await state["session"].on_presence()
 
-        tasks = [asyncio.create_task(watch_serial(cfg, presence))]
+        async def warmup():
+            # il prompt del personaggio + cronaca resta in cache: la prima risposta non parte da zero
+            if not cfg["llm"].get("warmup", True) or cfg["mock"]:
+                return
+            t = time.monotonic()
+            try:
+                await llm.warmup([{"role": "system", "content": system_prompt(eng.news.context())}, {"role": "user", "content": "..."}])
+                log.info("cervello riscaldato in %.1f s", time.monotonic() - t)
+            except Exception as e:
+                log.warning("riscaldamento non riuscito: %s", e)
+
+        eng.news.on_refresh.append(warmup)
+        tasks = [asyncio.create_task(watch_serial(cfg, presence)), asyncio.create_task(warmup())]
         if not cfg["mock"]:
             tasks.append(asyncio.create_task(eng.news.scheduler()))
         log.info("pronto: http://%s:%s", cfg["server"]["host"], cfg["server"]["port"])

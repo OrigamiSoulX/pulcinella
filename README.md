@@ -56,7 +56,7 @@ Per registrare una sessione (voce + eventi, utile per documentare l'opera): `PUL
 
 ## Scegliere voce e cervello
 Tutto si regola in `config.yaml` (copia di `config.example.yaml`).
-- **Voce**: prova `chatterbox` e `qwen3` sullo stesso testo e scegli a orecchio. In Chatterbox `exaggeration` alto = più teatrale, `cfg_weight` basso = più lento. Qwen3-TTS senza voci registrate usa la `design_prompt` (voce descritta a parole).
+- **Voce**: predefinita **Qwen3-TTS in clonazione** della voce sintetica `pulcinella-androgina-3` (creata con `scripts/design_voice.py`: timbro sempre uguale da una frase all'altra). In alternativa `chatterbox` (`exaggeration` alto = più teatrale, `cfg_weight` basso = più lento).
 - **Voci degli attori**: vedi `voices/README.md`. Solo voci registrate con liberatoria. Pulcinella cambia voce a ogni intervento: un coro, non una persona.
 - **Cervello**: `llm.model` accetta qualsiasi modello Ollama. Prova 2–3 modelli (es. `qwen3:8b`, `gemma3:12b`, `mistral-small`) con le stesse domande e tieni quello che resta più nel personaggio.
 - **Personaggio**: `server/persona.py`.

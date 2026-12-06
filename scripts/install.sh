@@ -3,7 +3,7 @@
 #   TTS=chatterbox|qwen3|piper  MODEL=<modello ollama>  ./scripts/install.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TTS="${TTS:-chatterbox}"
+TTS="${TTS:-qwen3}"
 MODEL="${MODEL:-qwen3:8b}"
 
 echo "== ambiente Python"
@@ -14,7 +14,10 @@ python3 -m venv .venv
 echo "== voce: $TTS"
 case "$TTS" in
   chatterbox) .venv/bin/pip install chatterbox-tts ;;
-  qwen3)      .venv/bin/pip install qwen-tts ;;
+  qwen3)
+    .venv/bin/pip install qwen-tts
+    # crea la voce sintetica di Pulcinella se non ci sono voci
+    ls voices/*/ref.wav >/dev/null 2>&1 || .venv/bin/python scripts/design_voice.py ;;
   piper)
     .venv/bin/pip install piper-tts
     mkdir -p models/piper

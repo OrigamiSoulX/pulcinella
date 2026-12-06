@@ -5,5 +5,7 @@ config.yaml
 data/*.json
 voices/*/
 !voices/README.md
+# voci sintetiche create con scripts/design_voice.py: nessuna persona reale, si possono versionare
+!voices/pulcinella-androgina-*/
 clips/hum/*.wav
 models/

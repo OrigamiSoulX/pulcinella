@@ -30,15 +30,16 @@ llm:
   max_tokens: 220
   max_sentences: 4              # taglio rigido: oltre questo numero di frasi si ferma
   history_turns: 10
+  warmup: true                  # all'avvio carica in cache personaggio + cronaca: prima risposta più rapida
 
 tts:
-  engine: chatterbox            # qwen3 | chatterbox | piper | mock
+  engine: qwen3                 # qwen3 | chatterbox | piper | mock
   device: auto
   chatterbox:
     exaggeration: 0.7           # più alto = più espressivo
     cfg_weight: 0.35            # più basso = ritmo più lento e teatrale
   qwen3:
-    model: Qwen/Qwen3-TTS-12Hz-1.7B-Base   # Base = clonazione dalle voci in voices/
+    model: Qwen/Qwen3-TTS-12Hz-1.7B-Base   # Base = clonazione dalle voci in voices/ (0.6B-Base: più veloce)
     design_model: Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign
     # usata solo se non ci sono voci registrate:
     design_prompt: "Voce adulta, androgina, bassa e un po' roca, accento napoletano, tono stanco e ironico, pause lunghe."
@@ -47,8 +48,8 @@ tts:
 
 voices:
   dir: voices
-  mode: rotate                  # rotate (voce collettiva: cambia a ogni intervento) | fixed
-  fixed: null                   # nome cartella se mode=fixed
+  mode: fixed                   # fixed (una voce) | rotate (voce collettiva: cambia a ogni intervento)
+  fixed: pulcinella-androgina-3 # cartella in voices/ (creata con scripts/design_voice.py)
 
 flow:
   first_idle_s: 4               # primo monologo dopo l'avvio

@@ -69,6 +69,10 @@ class OllamaLLM:
                 if d.get("done"):
                     break
 
+    async def warmup(self, messages: list[dict]) -> None:
+        body = {"model": self.model, "messages": messages, "stream": False, "think": False, "options": {"num_predict": 1}}
+        (await self.client.post(self.url, json=body)).raise_for_status()
+
     async def complete(self, prompt: str, max_tokens: int = 600) -> str:
         body = {
             "model": self.model,
@@ -136,6 +140,10 @@ class OpenAICompatLLM:
                 thinking = False
                 yield pending
 
+    async def warmup(self, messages: list[dict]) -> None:
+        body = {"model": self.model, "messages": self._prep(messages), "max_tokens": 1}
+        (await self.client.post(self.url, json=body)).raise_for_status()
+
     async def complete(self, prompt: str, max_tokens: int = 600) -> str:
         body = {
             "model": self.model,
@@ -162,6 +170,9 @@ class MockLLM:
         for w in random.choice(self.LINES).split(" "):
             await asyncio.sleep(0.04)
             yield w + " "
+
+    async def warmup(self, messages: list[dict]) -> None:
+        pass
 
     async def complete(self, prompt: str, max_tokens: int = 600) -> str:
         return ""

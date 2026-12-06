@@ -13,6 +13,7 @@ import struct
 import time
 import wave
 from collections import deque
+from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,14 @@ PREROLL_FRAMES = 10
 MAX_UTTERANCE_S = 20
 SYLLABLE_GAP_MS = 160
 # frasi che Whisper "allucina" sul silenzio in italiano
+def _norm(s: str) -> str:
+    return " ".join("".join(ch.lower() if ch.isalnum() else " " for ch in s).split())
+
+
+def _similar(a: str, b: str) -> bool:
+    return bool(a) and bool(b) and (a in b or SequenceMatcher(None, a, b).ratio() > 0.75)
+
+
 HALLUCINATIONS = ("sottotitoli", "amara.org", "qtss", "grazie per la visione", "iscriviti", "grazie a tutti")
 
 
@@ -121,6 +130,8 @@ class Session:
         self.voiced_ms = 0
         self.silence_ms = 0
         self.rec = Recorder.from_env()
+        self.said: deque[str] = deque(maxlen=40)  # frasi già dette: niente ripetizioni
+        self.play_end = 0.0  # stima di quando il browser finisce di suonare la voce in coda
 
     # ---- ciclo di vita -------------------------------------------------
     async def start(self) -> None:
@@ -230,6 +241,7 @@ class Session:
             self.task.cancel()
         if self.done_task:
             self.done_task.cancel()
+        self.play_end = 0.0
         await self._emit({"type": "stop", "gen": self.gen})
 
     async def on_message(self, msg: dict) -> None:
@@ -264,6 +276,8 @@ class Session:
         if self.rec:
             self.rec.audio(sr, gen, pcm)
         await self.send_bytes(struct.pack("<II", sr, gen) + pcm)
+        # il browser suona le frasi in fila: questa parte quando finisce la precedente
+        self.play_end = max(time.monotonic(), self.play_end) + len(audio) / sr
         return len(audio) / sr
 
     async def _respond(self, gen: int, kind: str) -> None:
@@ -288,9 +302,16 @@ class Session:
                 elif kind == "presence":
                     messages.append({"role": "user", "content": f"[{PRESENCE_PROMPT}]"})
                 limit = self.cfg["llm"].get("max_sentences", 4)
+                last_user = next((_norm(m["content"]) for m in reversed(self.history) if m["role"] == "user"), "")
                 async for s in sentences(self.eng.llm.stream(messages)):
                     if len(spoken) >= limit:  # i modelli piccoli non sempre rispettano "massimo tre frasi"
                         break
+                    n = _norm(s)
+                    # scarta l'eco della frase del visitatore e le frasi già dette
+                    if (kind == "reply" and _similar(n, last_user)) or any(_similar(n, x) for x in self.said):
+                        log.info("scartata (ripetizione): %s", s)
+                        continue
+                    self.said.append(n)
                     audio = await loop.run_in_executor(self.eng.tts_pool, self.eng.tts.synth, s, style, voice)
                     if gen != self.gen:
                         return
@@ -318,7 +339,7 @@ class Session:
             return
 
         # il browser segnala "played" a fine riproduzione; per sicurezza un timer di riserva
-        remaining = seconds - (time.monotonic() - started) + 2.0
+        remaining = self.play_end - time.monotonic() + 2.0
 
         async def fallback():
             await asyncio.sleep(max(1.0, remaining))

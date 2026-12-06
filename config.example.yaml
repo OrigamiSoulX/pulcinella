@@ -28,6 +28,7 @@ llm:
   model: qwen3:8b               # prova anche gemma3:12b / i modelli Gemma 4 / mistral-small
   temperature: 0.9
   max_tokens: 220
+  repetition_penalty: 0.4       # 0 = nessuna; più alto = meno ripetizioni
   max_sentences: 4              # taglio rigido: oltre questo numero di frasi si ferma
   history_turns: 10
   warmup: true                  # all'avvio carica in cache personaggio + cronaca: prima risposta più rapida
@@ -40,6 +41,7 @@ tts:
     cfg_weight: 0.35            # più basso = ritmo più lento e teatrale
   qwen3:
     model: Qwen/Qwen3-TTS-12Hz-1.7B-Base   # Base = clonazione dalle voci in voices/ (0.6B-Base: più veloce)
+    dtype: auto                 # auto | bfloat16 | float32 (bfloat16 dimezza la memoria su CPU)
     design_model: Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign
     # usata solo se non ci sono voci registrate:
     design_prompt: "Voce adulta, androgina, bassa e un po' roca, accento napoletano, tono stanco e ironico, pause lunghe."

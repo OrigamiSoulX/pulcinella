@@ -28,7 +28,11 @@ class Qwen3TTS:
         q = cfg["tts"]["qwen3"]
         device = pick_device(cfg["tts"]["device"])
         dmap = "cuda:0" if device == "cuda" else device
-        dtype = torch.bfloat16 if device == "cuda" else torch.float32
+        want = q.get("dtype", "auto")
+        if want == "auto":
+            dtype = torch.bfloat16 if device == "cuda" else torch.float32
+        else:
+            dtype = getattr(torch, want)  # bfloat16 su CPU: metà memoria, più lento
         self.design_prompt = q["design_prompt"]
         self.has_voices = bool(VoiceBank(cfg).voices)
         name = q["model"] if self.has_voices else q["design_model"]

@@ -52,7 +52,11 @@ class OllamaLLM:
         c = cfg["llm"]
         self.url = c["url"].rstrip("/") + "/api/chat"
         self.model = c["model"]
-        self.options = {"temperature": c["temperature"], "num_predict": c["max_tokens"]}
+        self.options = {
+            "temperature": c["temperature"],
+            "num_predict": c["max_tokens"],
+            "repeat_penalty": 1 + c.get("repetition_penalty", 0.4) / 2,
+        }
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5))
 
     async def stream(self, messages: list[dict]) -> AsyncIterator[str]:
@@ -94,6 +98,7 @@ class OpenAICompatLLM:
         self.url = c["url"].rstrip("/") + "/v1/chat/completions"
         self.model = c["model"]
         self.temperature, self.max_tokens = c["temperature"], c["max_tokens"]
+        self.rep = c.get("repetition_penalty", 0.4)
         self.no_think = bool(c.get("no_think"))  # Qwen3: disattiva il ragionamento ad alta voce
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(300, connect=5))
 
@@ -109,6 +114,8 @@ class OpenAICompatLLM:
             "stream": True,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
+            "frequency_penalty": self.rep,
+            "presence_penalty": self.rep,
         }
         thinking = None  # None: non si sa ancora; True: dentro <think>; False: testo vero
         pending = ""

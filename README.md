@@ -23,6 +23,8 @@ Se nessuno parla, dopo 7–13 s Pulcinella riprende da sola: riflessioni, memori
 | **Mini-PC Linux + GPU NVIDIA 16 GB** | **Consigliato** | Es. RTX 5060 Ti 16 GB / 4070 Ti Super. Voce clonata veloce, LLM 8–14B. |
 | Mac mini M4 Pro 24 GB+ | Sì, con meno margine | Silenzioso; la voce clonata va circa in tempo reale (richiede porting MLX, non incluso). |
 
+**Memoria misurata** (prova su CPU, dicembre 2026): voce Qwen3-TTS 1.7B ≈ 8 GB in float32 (0.6B ≈ 5,6 GB insieme a Whisper), cervello Qwen3 4B ≈ 7,6 GB, Qwen3 1.7B ≈ 4,2 GB. Su 16 GB di RAM senza GPU stanno insieme solo voce 0.6B + cervello 1.7B. Con una GPU da 16 GB voce e cervello vanno in VRAM (bfloat16) e la RAM resta libera.
+
 **Internet**: un router o una chiavetta 4G/5G con SIM dati, collegata al mini-PC. Il Bluetooth non serve. Senza rete Pulcinella usa l'ultima cronaca scaricata.
 
 ## Installazione (Linux + NVIDIA)

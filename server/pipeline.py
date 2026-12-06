@@ -31,7 +31,7 @@ from .voices import VoiceBank
 log = logging.getLogger("pulcinella.flow")
 
 FRAME_MS = FRAME * 1000 // SR
-PREROLL_FRAMES = 10
+PREROLL_FRAMES = 32  # ~1 s: mentre parla la soglia anti-eco ritarda il rilevamento, non si perde l'inizio
 MAX_UTTERANCE_S = 20
 SYLLABLE_GAP_MS = 160
 # frasi che Whisper "allucina" sul silenzio in italiano
@@ -41,6 +41,18 @@ def _norm(s: str) -> str:
 
 def _similar(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a in b or SequenceMatcher(None, a, b).ratio() > 0.75)
+
+
+def _negated(s: str) -> bool:
+    return bool({"non", "mai"} & set(s.split()))
+
+
+def _echo(said: str, heard: str) -> bool:
+    """Pulcinella che ripete il visitatore. Una negazione ("Non è la città più bella...") non è un'eco."""
+    if not said or not heard:
+        return False
+    r = SequenceMatcher(None, said, heard).ratio()
+    return r >= 0.95 or (r >= 0.8 and _negated(said) == _negated(heard))
 
 
 HALLUCINATIONS = ("sottotitoli", "amara.org", "qtss", "grazie per la visione", "iscriviti", "grazie a tutti")
@@ -131,6 +143,7 @@ class Session:
         self.silence_ms = 0
         self.rec = Recorder.from_env()
         self.said: deque[str] = deque(maxlen=40)  # frasi già dette: niente ripetizioni
+        self.heard = ""  # pezzo di frase dell'utente in attesa (ha fatto una pausa e ha ripreso)
         self.play_end = 0.0  # stima di quando il browser finisce di suonare la voce in coda
 
     # ---- ciclo di vita -------------------------------------------------
@@ -220,9 +233,11 @@ class Session:
         except Exception as e:
             log.exception("trascrizione fallita: %s", e)
             text = ""
-        text = clean(text)
-        if self.in_utt:  # ha ripreso a parlare nel frattempo: aspettiamo la frase intera
+        text = clean(f"{self.heard} {clean(text)}")
+        if self.in_utt:  # ha ripreso a parlare dopo una pausa: questo pezzo si unisce al successivo
+            self.heard = text
             return
+        self.heard = ""
         if len(text) < 2 or any(h in text.lower() for h in HALLUCINATIONS):
             await self.set_state("idle")
             self.arm_idle()
@@ -308,7 +323,7 @@ class Session:
                         break
                     n = _norm(s)
                     # scarta l'eco della frase del visitatore e le frasi già dette
-                    if (kind == "reply" and _similar(n, last_user)) or any(_similar(n, x) for x in self.said):
+                    if (kind == "reply" and _echo(n, last_user)) or any(_similar(n, x) for x in self.said):
                         log.info("scartata (ripetizione): %s", s)
                         continue
                     self.said.append(n)

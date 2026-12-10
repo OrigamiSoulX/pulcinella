@@ -26,6 +26,7 @@ from .llm import clean, sentences
 from .news import News
 from .persona import PRESENCE_PROMPT, monologue_instruction, system_prompt
 from .stt import FRAME, SR, make_vad
+from . import voicefx
 from .voices import VoiceBank
 
 log = logging.getLogger("pulcinella.flow")
@@ -79,6 +80,17 @@ class Engines:
     hums: list[tuple[int, np.ndarray]] = field(default_factory=list)
     stt_pool: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(1, "stt"))
     tts_pool: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(1, "tts"))
+
+    def ghost(self, sr: int, audio: np.ndarray, style: str) -> tuple[np.ndarray, list[float]]:
+        """Passa la voce nella catena "fantasma" (preset in config: voicefx.preset)."""
+        fx = self.cfg.get("voicefx") or {}
+        return voicefx.apply(audio, sr, fx.get("preset", "nessuno"), style,
+                             seed=random.randrange(1 << 30), overrides=fx.get("params"))
+
+    def speak(self, text: str, style: str, voice) -> tuple[int, np.ndarray, list[float]]:
+        audio = self.tts.synth(text, style, voice)
+        sr = self.tts.sample_rate
+        return (sr, *self.ghost(sr, audio, style))
 
     def load_hums(self) -> None:
         for p in sorted(resolve("clips/hum").glob("*.wav")):
@@ -286,11 +298,13 @@ class Session:
         self.gen += 1
         self.task = asyncio.create_task(self._respond(self.gen, kind))
 
-    async def _send_audio(self, gen: int, sr: int, audio: np.ndarray) -> float:
+    async def _send_audio(self, gen: int, sr: int, audio: np.ndarray, glitches: list[float] = ()) -> float:
         pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
         if self.rec:
             self.rec.audio(sr, gen, pcm)
-        await self.send_bytes(struct.pack("<II", sr, gen) + pcm)
+        # pacchetto: sr, gen, n, n istanti di "nodo" (float32, per far sussultare il blob), PCM16
+        head = struct.pack("<III", sr, gen, len(glitches)) + np.asarray(glitches, "<f4").tobytes()
+        await self.send_bytes(head + pcm)
         # il browser suona le frasi in fila: questa parte quando finisce la precedente
         self.play_end = max(time.monotonic(), self.play_end) + len(audio) / sr
         return len(audio) / sr
@@ -305,8 +319,9 @@ class Session:
         try:
             if kind == "monologue" and self.eng.hums and random.random() < self.cfg["flow"]["hum_probability"]:
                 sr, clip = random.choice(self.eng.hums)
+                clip, glitches = await loop.run_in_executor(self.eng.tts_pool, self.eng.ghost, sr, clip, "sussurrato")
                 await self.set_state("speaking")
-                seconds = await self._send_audio(gen, sr, clip)
+                seconds = await self._send_audio(gen, sr, clip, glitches)
             else:
                 voice = self.eng.voices.next()
                 style = "tagliente" if kind == "reply" else random.choice(["calmo", "sussurrato"])
@@ -327,7 +342,7 @@ class Session:
                         log.info("scartata (ripetizione): %s", s)
                         continue
                     self.said.append(n)
-                    audio = await loop.run_in_executor(self.eng.tts_pool, self.eng.tts.synth, s, style, voice)
+                    sr, audio, glitches = await loop.run_in_executor(self.eng.tts_pool, self.eng.speak, s, style, voice)
                     if gen != self.gen:
                         return
                     if not spoken:
@@ -335,7 +350,7 @@ class Session:
                         await self.set_state("speaking")
                     spoken.append(s)
                     await self._emit({"type": "caption", "who": "ai", "text": s, "voice": voice.name if voice else None})
-                    seconds += await self._send_audio(gen, self.eng.tts.sample_rate, audio)
+                    seconds += await self._send_audio(gen, sr, audio, glitches)
         except asyncio.CancelledError:
             raise
         except Exception as e:

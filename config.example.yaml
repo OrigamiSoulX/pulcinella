@@ -48,6 +48,10 @@ tts:
   piper:
     model: models/piper/it_IT-paola-medium.onnx
 
+voicefx:
+  preset: fantasma              # nessuno | spettro | fantasma | rotto  (voce da fantasma moderno)
+  params: {}                    # ritocchi, es. {stutter: 0.1, ring: 0.2, reverb: 0.4} (vedi server/voicefx.py)
+
 voices:
   dir: voices
   mode: fixed                   # fixed (una voce) | rotate (voce collettiva: cambia a ogni intervento)

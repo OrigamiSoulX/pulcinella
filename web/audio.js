@@ -50,18 +50,20 @@ export class Player {
     this.endAt = 0;
     this.minGen = 0;
     this.gen = 0;
+    this.glitches = []; // istanti (tempo AudioContext) in cui la voce si inceppa
     this.onDrain = () => {};
   }
 
   get playing() { return this.sources.size > 0; }
 
-  // pacchetto: uint32 sampleRate, uint32 gen, poi PCM16 mono
+  // pacchetto: uint32 sampleRate, uint32 gen, uint32 n, n float32 istanti di "nodo", poi PCM16 mono
   play(buf) {
-    const head = new DataView(buf, 0, 8);
-    const sr = head.getUint32(0, true), gen = head.getUint32(4, true);
+    const head = new DataView(buf, 0, 12);
+    const sr = head.getUint32(0, true), gen = head.getUint32(4, true), n = head.getUint32(8, true);
     if (gen < this.minGen) return;
     this.gen = gen;
-    const pcm = new Int16Array(buf, 8);
+    const knots = new Float32Array(buf.slice(12, 12 + 4 * n));
+    const pcm = new Int16Array(buf, 12 + 4 * n);
     const ab = this.ctx.createBuffer(1, pcm.length, sr);
     const data = ab.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) data[i] = pcm[i] / 32768;
@@ -70,6 +72,7 @@ export class Player {
     src.connect(this.analyser);
     const at = Math.max(this.ctx.currentTime + 0.04, this.endAt);
     src.start(at);
+    for (const k of knots) this.glitches.push(at + k);
     this.endAt = at + ab.duration;
     this.sources.add(src);
     src.onended = () => {
@@ -78,8 +81,21 @@ export class Player {
     };
   }
 
+  // 0..1: picco breve attorno a ogni nodo della voce
+  glitch() {
+    const now = this.ctx.currentTime;
+    this.glitches = this.glitches.filter((t) => t > now - 0.3);
+    let g = 0;
+    for (const t of this.glitches) {
+      const d = now - t;
+      if (d >= 0 && d < 0.25) g = Math.max(g, 1 - d / 0.25);
+    }
+    return g;
+  }
+
   stop(gen) {
     this.minGen = gen;
+    this.glitches = [];
     for (const s of this.sources) { s.onended = null; try { s.stop(); } catch {} }
     this.sources.clear();
     this.endAt = 0;

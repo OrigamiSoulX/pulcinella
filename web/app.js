@@ -2,7 +2,7 @@ import { startBlob } from './blob.js';
 import { Player, startMic, level, bands } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
-const view = { server: 'idle', ai: 0, mic: 0, bands: [0, 0, 0] };
+const view = { server: 'idle', ai: 0, mic: 0, bands: [0, 0, 0], glitch: 0 };
 let player = null, micAnalyser = null, ws = null;
 const tbuf = new Uint8Array(512), fbuf = new Uint8Array(256);
 
@@ -10,11 +10,12 @@ startBlob($('blob'), () => {
   if (player) {
     view.ai = level(player.analyser, tbuf);
     view.bands = bands(player.analyser, fbuf);
+    view.glitch = player.glitch();
   }
   view.mic = level(micAnalyser, tbuf);
   // il corpo parla quando la voce suona davvero dalle casse
   const state = player?.playing ? 'speaking' : view.server === 'speaking' ? 'idle' : view.server;
-  return { state, ai: view.ai, mic: view.mic, bands: view.bands };
+  return { state, ai: view.ai, mic: view.mic, bands: view.bands, glitch: view.glitch };
 });
 
 let fade = null;

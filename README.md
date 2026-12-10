@@ -59,6 +59,15 @@ Per registrare una sessione (voce + eventi, utile per documentare l'opera): `PUL
 ## Scegliere voce e cervello
 Tutto si regola in `config.yaml` (copia di `config.example.yaml`).
 - **Voce**: predefinita **Qwen3-TTS in clonazione** della voce sintetica `pulcinella-androgina-3` (creata con `scripts/design_voice.py`: timbro sempre uguale da una frase all'altra). In alternativa `chatterbox` (`exaggeration` alto = più teatrale, `cfg_weight` basso = più lento).
+- **Voce da fantasma moderno** (`voicefx.preset`, file `server/voicefx.py`): ogni frase passa in una catena di effetti, con qualsiasi motore di voce.
+  - il "nodo": balbettii, vuoti, sillabe trascinate;
+  - intonazione che ondeggia come un nastro;
+  - un doppio più basso sotto la voce e un sussurro che parla insieme a lei;
+  - distorsione digitale;
+  - un pre-eco al contrario e una coda di riverbero scura.
+
+  Preset: `spettro` (leggero), `fantasma` (predefinito), `rotto` (forte), `nessuno`. Quando la voce s'inceppa il blob sussulta.
+  Per ascoltarli su qualsiasi registrazione: `python scripts/voicefx_demo.py voce.wav uscita/`.
 - **Voci degli attori**: vedi `voices/README.md`. Solo voci registrate con liberatoria. Pulcinella cambia voce a ogni intervento: un coro, non una persona.
 - **Cervello**: `llm.model` accetta qualsiasi modello Ollama. Prova 2–3 modelli (es. `qwen3:8b`, `gemma3:12b`, `mistral-small`) con le stesse domande e tieni quello che resta più nel personaggio.
 - **Personaggio**: `server/persona.py`.

@@ -4,7 +4,7 @@ const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const FRAG = `
 precision highp float;
-uniform vec2 uRes; uniform float uTime, uLevel, uState, uMic; uniform vec3 uBands;
+uniform vec2 uRes; uniform float uTime, uLevel, uState, uMic, uGlitch; uniform vec3 uBands;
 
 float smin(float a, float b, float k){ float h = max(k-abs(a-b),0.)/k; return min(a,b) - h*h*k*.25; }
 float hash(vec3 p){ p = fract(p*.3183099+.1); p*=17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
@@ -28,7 +28,8 @@ float map(vec3 p){
     d = smin(d, length(p-c)-r, k);
   }
   float wob = noise(p*3.2 + uTime*(.35+uLevel*1.5)) - .5;            // micromovimenti, sempre vivo
-  return d + wob*(.05 + uLevel*.16 + uMic*.06);
+  float tic = (noise(p*11. + floor(uTime*24.)) - .5) * uGlitch * .22;  // la voce s'inceppa: il corpo sussulta
+  return d + wob*(.05 + uLevel*.16 + uMic*.06) + tic;
 }
 
 vec3 normalAt(vec3 p){ vec2 e=vec2(.004,0.);
@@ -36,6 +37,9 @@ vec3 normalAt(vec3 p){ vec2 e=vec2(.004,0.);
 
 void main(){
   vec2 uv = (gl_FragCoord.xy - .5*uRes) / min(uRes.x,uRes.y);
+  // strappo digitale a bande durante il "nodo"
+  float band = step(.6, fract(sin(floor(uv.y*28. + floor(uTime*30.))*91.7)*437.1));
+  uv.x += uGlitch * band * .05 * sign(sin(uTime*97.));
   vec3 ro = vec3(0.,0.,3.2), rd = normalize(vec3(uv*1.15,-1.5));
   float t = 0.; bool hit=false; vec3 p;
   for(int i=0;i<64;i++){ p=ro+rd*t; float d=map(p); if(d<.002){hit=true;break;} t+=d*.9; if(t>7.)break; }
@@ -74,7 +78,7 @@ export function startBlob(canvas, read) {
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const U = (n) => gl.getUniformLocation(prog, n);
-  const u = { res: U('uRes'), time: U('uTime'), level: U('uLevel'), state: U('uState'), mic: U('uMic'), bands: U('uBands') };
+  const u = { res: U('uRes'), time: U('uTime'), level: U('uLevel'), state: U('uState'), mic: U('uMic'), bands: U('uBands'), glitch: U('uGlitch') };
 
   let scale = Math.min(window.devicePixelRatio || 1, 1.5);
   const resize = () => {
@@ -103,6 +107,7 @@ export function startBlob(canvas, read) {
     gl.uniform1f(u.state, st);
     gl.uniform1f(u.mic, r.mic);
     gl.uniform3f(u.bands, ...r.bands);
+    gl.uniform1f(u.glitch, r.glitch || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     requestAnimationFrame(frame);
   };

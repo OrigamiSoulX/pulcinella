@@ -27,6 +27,15 @@ Se nessuno parla, dopo 7–13 s Pulcinella riprende da sola: riflessioni, memori
 
 **Internet**: un router o una chiavetta 4G/5G con SIM dati, collegata al mini-PC. Il Bluetooth non serve. Senza rete Pulcinella usa l'ultima cronaca scaricata.
 
+## Installazione (Windows + NVIDIA)
+```powershell
+git clone -b claude/pulcinella-web-app-bwPKm https://github.com/OrigamiSoulX/pulcinella.git $HOME\Studio-AI\pulcinella
+cd $HOME\Studio-AI\pulcinella
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Model qwen3:8b -Voice qwen3
+.\.venv\Scripts\python.exe -m server.main      # poi http://127.0.0.1:8765 in Chrome
+```
+Tutto gira in locale: nessun servizio cloud e nessun credito consumato.
+
 ## Installazione (Linux + NVIDIA)
 ```bash
 git clone <repo> ~/pulcinella && cd ~/pulcinella
